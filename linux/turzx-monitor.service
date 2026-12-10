@@ -1,0 +1,11 @@
+[Unit]
+Description=TURZX 8.8-inch portrait hardware monitor
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/share/turzx-monitor/.venv/bin/python %h/.local/share/turzx-monitor/turzx-monitor.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
