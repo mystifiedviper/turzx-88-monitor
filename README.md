@@ -6,6 +6,9 @@ A lightweight, cross-platform, open-source Python hardware monitor for **TURZX 8
   <img src="assets/hero-showcase.jpg" alt="TURZX 8.8-inch portrait hardware monitor showcase" width="760">
 </p>
 
+> [!NOTE]
+> **AI-Assisted ("Vibecoded") Project:** This project was built collaboratively with **Gemini 4 Neon**, with human creative direction, layout design, and real-hardware testing. Contributions, bug reports, and PRs are welcome!
+
 ## Features
 
 - **Cross-platform Rev C USB Serial driver** (`pyserial`): auto-detects the TURZX wake bridge (`1A86:CA88`) and data interface (`0525:A4A7` / `1D6B:0106` / `1D6B:0121`), handles handshake, brightness, 180° rotation, and clean screen-off on exit.
