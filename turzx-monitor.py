@@ -15,6 +15,7 @@ import platform
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -308,6 +309,74 @@ def load_logos(logo_dir):
     return logos
 
 
+def _start_windows_shutdown_listener(stop_event):
+    """Listen for Windows shutdown, logoff, and sleep events in a hidden Win32 window."""
+    if sys.platform != 'win32':
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    WM_QUERYENDSESSION = 0x0011
+    WM_ENDSESSION = 0x0016
+    WM_POWERBROADCAST = 0x0218
+    PBT_APMSUSPEND = 0x0004
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+
+    WNDPROC = ctypes.WINFUNCTYPE(
+        ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
+    )
+
+    class WNDCLASSW(ctypes.Structure):
+        _fields_ = [
+            ('style', wintypes.UINT),
+            ('lpfnWndProc', WNDPROC),
+            ('cbClsExtra', ctypes.c_int),
+            ('cbWndExtra', ctypes.c_int),
+            ('hInstance', wintypes.HINSTANCE),
+            ('hIcon', wintypes.HICON),
+            ('hCursor', wintypes.HICON),
+            ('hbrBackground', wintypes.HBRUSH),
+            ('lpszMenuName', wintypes.LPCWSTR),
+            ('lpszClassName', wintypes.LPCWSTR),
+        ]
+
+    user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.DefWindowProcW.restype = ctypes.c_ssize_t
+
+    def _run():
+        @WNDPROC
+        def wndproc(hwnd, msg, wparam, lparam):
+            if msg == WM_QUERYENDSESSION:
+                stop_event.set()
+                return 1
+            if msg == WM_ENDSESSION and wparam:
+                stop_event.set()
+                return 0
+            if msg == WM_POWERBROADCAST and wparam == PBT_APMSUSPEND:
+                stop_event.set()
+                return 1
+            return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+        hinst = kernel32.GetModuleHandleW(None)
+        cls_name = 'TurzxMonitorShutdownListener'
+        wc = WNDCLASSW()
+        wc.lpfnWndProc = wndproc
+        wc.hInstance = hinst
+        wc.lpszClassName = cls_name
+        user32.RegisterClassW(ctypes.byref(wc))
+        hwnd = user32.CreateWindowExW(0, cls_name, cls_name, 0, 0, 0, 0, 0, 0, 0, hinst, 0)
+        if not hwnd:
+            return
+        msg = wintypes.MSG()
+        while not stop_event.is_set() and user32.GetMessageW(ctypes.byref(msg), hwnd, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+
+    threading.Thread(target=_run, name='win-shutdown-listener', daemon=True).start()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -337,32 +406,32 @@ def main():
             print(f'Preview saved to {args.preview}', flush=True)
             return
 
-        stopping = False
+        stop_event = threading.Event()
 
         def request_stop(_signal, _frame):
-            nonlocal stopping
-            stopping = True
+            stop_event.set()
 
         signal.signal(signal.SIGTERM, request_stop)
         if hasattr(signal, 'SIGBREAK'):
             signal.signal(signal.SIGBREAK, request_stop)
+        _start_windows_shutdown_listener(stop_event)
 
         path = find_panel()
         with serial_port(path) as ser:
             initialize(ser, args.brightness)
             first_frame = True
-            while not stopping:
+            while not stop_event.is_set():
                 start = time.monotonic()
                 image = render(logos, cpu_name, gpu_name, args.dataserver_port, args.dataserver_password)
                 send_frame(ser, image, args.reverse)
                 if first_frame:
                     print(f'Dashboard frame sent to {path}', flush=True)
                     first_frame = False
-                if stopping:
+                if stop_event.is_set():
                     break
                 if args.once:
                     return
-                time.sleep(max(0, args.interval - (time.monotonic() - start)))
+                stop_event.wait(max(0, args.interval - (time.monotonic() - start)))
             screen_off(ser)
     except PermissionError as error:
         parser.exit(1, f'{error}. Another app may be using the TURZX serial port.\n')
